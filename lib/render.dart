@@ -4,9 +4,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'meme.dart';
+import 'online.dart';
 
-/// Decodes a picture of the app's assets (`assets/…`) or files. [width] decodes it smaller.
+/// The file to show for [path]: a video has a still picture next to it.
+String still(String path) => path.endsWith('.mp4') ? '$path.jpg' : path;
+
+/// Decodes a picture of the app's assets (`assets/…`), online (`https://…`) or in a file. [width] decodes it smaller.
 Future<ui.Image> decode(String path, {int? width}) async {
+  path = Online.has(path) ? (await Online.fetch(path)).path : still(path);
   final buffer = path.startsWith('assets/')
       ? await ui.ImmutableBuffer.fromAsset(path)
       : await ui.ImmutableBuffer.fromFilePath(path);
@@ -73,15 +78,24 @@ ColorFilter? colorFilter(String id) => switch (filters[id]?.$3) {
 };
 
 /// Draws the page in its own units: the caller scales the canvas. The same code paints the screen and the exported file.
-void paintMeme(Canvas canvas, Plan plan, Pictures pictures) {
+/// The [holes] are cells left transparent, for the videos that play behind the page.
+void paintMeme(Canvas canvas, Plan plan, Pictures pictures, {Iterable<int> holes = const []}) {
   final meme = plan.meme, page = Offset.zero & plan.size;
   canvas.save();
   canvas.clipRect(page);
+  if (holes.isNotEmpty) canvas.saveLayer(page, Paint());
   canvas.drawRect(page, Paint()..color = Color(meme.background));
 
   for (final (i, cell) in plan.cells.indexed) {
     final shot = meme.shot(i);
     final image = pictures[shot?.path];
+    if (holes.contains(i)) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(cell, Radius.circular(meme.round)),
+        Paint()..blendMode = BlendMode.clear,
+      );
+      continue;
+    }
     if (shot == null || image == null) {
       if (plan.editing) canvas.drawRect(cell, Paint()..color = const Color(0xFFC9CDD6));
       continue;
@@ -136,6 +150,7 @@ void paintMeme(Canvas canvas, Plan plan, Pictures pictures) {
     if (opacity < 1) canvas.restore();
     canvas.restore();
   }
+  if (holes.isNotEmpty) canvas.restore();
   canvas.restore();
 }
 
@@ -173,14 +188,45 @@ int exportWidth(Plan plan, Pictures pictures) {
   return math.min(math.min(width, 2560), 4096 / plan.height * pageWidth).round();
 }
 
-/// The finished meme as an image, [width] pixels wide, or at its best size.
-Future<ui.Image> renderMeme(Meme meme, {int? width}) async {
+/// Longer than this, a GIF would be too heavy to be sent anywhere.
+const longestGif = 15000;
+
+/// The still part of a meme that moves, with holes for its videos, and where Kotlin must draw these (Video.kt).
+Future<(ui.Image page, List<Map<String, Object?>> clips)> renderMoving(Meme meme, {required bool gif}) async {
+  final plan = Plan(meme);
+  // What messengers keep of a video, and an even size because encoders want one.
+  final width = math.min(gif ? 480 : 1080, (gif ? 854 : 1920) * pageWidth / plan.height) ~/ 2 * 2;
+  List<double> box(Rect r) => [r.left / pageWidth, r.top / plan.height, r.right / pageWidth, r.bottom / plan.height];
+  final clips = [
+    for (final i in meme.moving)
+      () {
+        final shot = meme.shot(i)!, cell = plan.cells[i];
+        return {
+          'path': shot.path, 'from': shot.from, 'to': shot.to, 'flip': shot.flip, //
+          'cell': box(cell), 'cover': box(shownAt(shot, cell)), 'colors': filters[shot.filter]?.$3,
+        };
+      }(),
+  ];
+  plan.dispose();
+  return (await renderMeme(meme, width: width, holes: meme.moving), clips);
+}
+
+/// Where the whole picture ends up: a mirrored one turns around the middle of its cell.
+Rect shownAt(Shot shot, Rect cell) {
+  final cover = shot.cover(cell);
+  return shot.flip
+      ? Rect.fromLTRB(2 * cell.center.dx - cover.right, cover.top, 2 * cell.center.dx - cover.left, cover.bottom)
+      : cover;
+}
+
+/// The finished meme as an image, [width] pixels wide, or at its best size. See [paintMeme] for the [holes].
+Future<ui.Image> renderMeme(Meme meme, {int? width, Iterable<int> holes = const []}) async {
   final pictures = await loadPictures(meme, width: width);
   final plan = Plan(meme);
   final pixels = width ?? exportWidth(plan, pictures);
   final recorder = ui.PictureRecorder();
   final canvas = Canvas(recorder)..scale(pixels / pageWidth);
-  paintMeme(canvas, plan, pictures);
+  paintMeme(canvas, plan, pictures, holes: holes);
   final drawing = recorder.endRecording();
   final image = await drawing.toImage(pixels, (pixels * plan.height / pageWidth).round());
   drawing.dispose();

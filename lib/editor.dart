@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'meme.dart';
+import 'players.dart';
 import 'render.dart';
 import 'store.dart';
 import 'tray.dart';
@@ -37,12 +38,8 @@ Future<void> keepTemplate(BuildContext context, String path) async {
 }
 
 Future<void> shareMeme(BuildContext context, Meme meme) => attempt(context, () async {
-  final image = await renderMeme(meme);
-  try {
-    await Phone.share(await Phone.export(image));
-  } finally {
-    image.dispose();
-  }
+  final path = await exportMeme(context, meme);
+  if (path != null) await Phone.share(path);
 }, tr("The meme couldn't be shared.", "Le mème n'a pas pu être partagé."));
 
 enum _Grip { none, move, scale, width, cell }
@@ -58,6 +55,9 @@ class Editor extends StatefulWidget {
 class EditorState extends State<Editor> {
   late Meme meme = widget.meme;
   final Pictures _pictures = {};
+  late final Players _players = Players(() {
+    if (mounted) setState(() {});
+  });
 
   /// Snapshots of the meme for undo; [_now] is the current one.
   late final List<String> _history = [jsonEncode(meme.toJson())];
@@ -86,6 +86,7 @@ class EditorState extends State<Editor> {
 
   @override
   void dispose() {
+    _players.show(null);
     for (final picture in _pictures.values) {
       picture.dispose();
     }
@@ -95,6 +96,7 @@ class EditorState extends State<Editor> {
   }
 
   Future<void> _load() async {
+    unawaited(_players.show(meme));
     final loaded = await loadPictures(meme, known: _pictures);
     for (final MapEntry(key: path, value: picture) in loaded.entries) {
       // The page may have closed meanwhile, or another load may have brought the same picture.
@@ -117,6 +119,7 @@ class EditorState extends State<Editor> {
         ..add(json);
       _now++;
     });
+    if (!_busy) _players.show(meme);
     _save();
   }
 
@@ -136,6 +139,13 @@ class EditorState extends State<Editor> {
     });
     _load();
     _save();
+  }
+
+  /// Shows the picture of the selected video at [time] (ms), or plays it again.
+  void scrub(int? time) {
+    if (_players.live[cell]?.texture case final texture?) {
+      time == null ? Phone.resume(texture) : Phone.seek(texture, time);
+    }
   }
 
   void select({Layer? layer, int? cell}) => setState(() {
@@ -184,7 +194,7 @@ class EditorState extends State<Editor> {
   }
 
   Future<void> addSticker() async {
-    final paths = await choosePictures(context);
+    final paths = await choosePictures(context, video: false);
     if (paths.isEmpty || !mounted) return;
     final shot = await attempt(context, () => shotFor(paths.first), unreadable);
     if (shot == null || !mounted) return;
@@ -245,21 +255,18 @@ class EditorState extends State<Editor> {
     doneWriting();
     if (_busy) return;
     setState(() => _busy = _made = true);
+    // Phones only read a few videos at once: leave them to the export.
+    await _players.show(null);
     await work();
-    if (mounted) setState(() => _busy = false);
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _players.show(meme);
   }
 
   Future<void> _toGallery() => _export(() async {
     final saved = await attempt(
       context,
-      () async {
-        final image = await renderMeme(meme);
-        try {
-          return await Phone.export(image, gallery: true);
-        } finally {
-          image.dispose();
-        }
-      },
+      () => exportMeme(context, meme, gallery: true),
       tr(
         "The meme couldn't be saved. Is the phone full?",
         "Le mème n'a pas pu être enregistré. Le téléphone est plein ?",
@@ -524,11 +531,44 @@ class EditorState extends State<Editor> {
           onScaleStart: _onStart,
           onScaleUpdate: _onUpdate,
           onScaleEnd: _onEnd,
-          child: CustomPaint(size: box.biggest, painter: _EditorPainter(this, plan, cs)),
+          child: Stack(
+            children: [
+              for (final cell in _playing) _video(cell),
+              CustomPaint(size: box.biggest, painter: _EditorPainter(this, plan, cs)),
+            ],
+          ),
         ),
       );
     },
   );
+
+  /// The cells whose video is ready, seen through a hole in the page.
+  Iterable<int> get _playing => _players.live.keys.where(
+    (cell) => cell < _plan!.cells.length && meme.shot(cell)?.path == _players.live[cell]!.path,
+  );
+
+  Widget _video(int cell) {
+    Rect onScreen(Rect r) => Rect.fromPoints(_origin + r.topLeft * _scale, _origin + r.bottomRight * _scale);
+    final shot = meme.shot(cell)!, playing = _players.live[cell]!, box = _plan!.cells[cell];
+    // A little beyond its cell: the page above has the exact edge.
+    final seen = onScreen(box).inflate(1);
+    Widget picture = RotatedBox(
+      quarterTurns: playing.turns,
+      child: Texture(textureId: playing.texture),
+    );
+    if (colorFilter(shot.filter) case final filter?) picture = ColorFiltered(colorFilter: filter, child: picture);
+    if (shot.flip) picture = Transform.flip(flipX: true, child: picture);
+    return Positioned.fromRect(
+      key: ValueKey(playing.texture),
+      rect: seen,
+      child: ClipRect(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [Positioned.fromRect(rect: onScreen(shownAt(shot, box)).shift(-seen.topLeft), child: picture)],
+        ),
+      ),
+    );
+  }
 
   /// The text field that replaces the tray while writing: the page above shows the result live.
   Widget _writer(ColorScheme cs) => Material(
@@ -577,7 +617,7 @@ class _EditorPainter extends CustomPainter {
     canvas.save();
     canvas.translate(origin.dx, origin.dy);
     canvas.scale(scale);
-    paintMeme(canvas, plan, editor._pictures);
+    paintMeme(canvas, plan, editor._pictures, holes: editor._playing);
 
     // Empty cells ask for a picture.
     for (final (i, cell) in plan.cells.indexed) {

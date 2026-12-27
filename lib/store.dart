@@ -6,19 +6,62 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 
+import 'examples.dart';
 import 'meme.dart';
+import 'online.dart';
 import 'render.dart';
 
 /// The Kotlin side (MainActivity.kt).
 class Phone {
   static const channel = MethodChannel('memer/app');
 
-  static Future<List<String>> pick({int max = 1}) async =>
-      await channel.invokeListMethod<String>('pick', {'max': max}) ?? [];
+  /// How far the video being written is, from 0 to 1.
+  static final progress = ValueNotifier<double>(0);
+
+  /// With [video], also offers videos and keeps GIFs moving.
+  static Future<List<String>> pick({int max = 1, bool video = true}) async =>
+      await channel.invokeListMethod<String>('pick', {'max': max, 'video': video}) ?? [];
   static Future<List<String>> camera() async => await channel.invokeListMethod<String>('camera') ?? [];
   static Future<List<String>> takeShared() async => await channel.invokeListMethod<String>('takeShared') ?? [];
   static Future<String> version() async => await channel.invokeMethod<String>('version') ?? '';
   static Future<void> share(String path) => channel.invokeMethod('share', path);
+
+  /// Length (ms) and sound of a video.
+  static Future<(int, bool)> describe(String path) async {
+    final about = (await channel.invokeMapMethod<String, Object>('describe', path))!;
+    return (about['length']! as int, about['sound']! as bool);
+  }
+
+  /// Writes [meme], which has videos, as an MP4 or a [gif]. Returns where, or null when [cancel] stopped it.
+  static Future<String?> exportVideo(Meme meme, {required bool gif, bool gallery = false}) async {
+    progress.value = 0;
+    final (page, clips) = await renderMoving(meme, gif: gif);
+    try {
+      return await channel.invokeMethod<String>('exportVideo', {
+        'pixels': (await page.toByteData())!.buffer.asUint8List(), 'width': page.width, 'height': page.height, //
+        'clips': clips, 'sound': meme.heard == null ? null : meme.moving.indexOf(meme.heard!),
+        'gif': gif, 'gallery': gallery,
+      });
+    } finally {
+      page.dispose();
+    }
+  }
+
+  /// Starts a video in the editor: the texture that shows it, and the quarter turns this one needs.
+  static Future<(int, int)> play(String path) async {
+    final player = (await channel.invokeMapMethod<String, Object>('play', path))!;
+    return (player['id']! as int, player['turns']! as int);
+  }
+
+  static Future<void> tune(int id, Shot shot, {required bool sound}) =>
+      channel.invokeMethod('tune', {'id': id, 'from': shot.from, 'to': shot.to, 'sound': sound});
+
+  /// Stops on the picture seen at [time] (ms), until [resume].
+  static Future<void> seek(int id, int time) => channel.invokeMethod('seek', {'id': id, 'time': time});
+  static Future<void> resume(int id) => channel.invokeMethod('resume', {'id': id});
+  static Future<void> stop(int id) => channel.invokeMethod('stop', {'id': id});
+
+  static Future<void> cancel() => channel.invokeMethod('cancel');
 
   /// Writes [image] as a JPEG: in the gallery, at [path], or else in a file made to be shared. Returns where.
   static Future<String> export(ui.Image image, {bool gallery = false, String? path}) async {
@@ -30,11 +73,11 @@ class Phone {
   }
 }
 
-/// A picture to start from: a painting that comes with the app, or one the user kept.
+/// A picture to start from: a popular meme found online, a painting that comes with the app, or one the user kept.
 class Template {
   const Template(this.path, this.name, {this.by = ''});
   final String path, name, by;
-  bool get own => !path.startsWith('assets/');
+  bool get own => !path.startsWith('assets/') && !Online.has(path);
   bool matches(String query) => _plain('$name $by').contains(_plain(query.trim()));
 
   static String _plain(String s) {
@@ -81,13 +124,23 @@ class Store extends ChangeNotifier {
   List<Template> own = [];
   Set<String> favorites = {};
 
+  /// The popular memes. Empty until the phone has been online once.
+  List<Template> popular = [];
+
+  /// The last try to reach them failed.
+  bool offline = false;
+  bool _presentable = false;
+
+  /// The memes that present the styles: famous ones once downloaded, paintings before that.
+  List<Meme> get presented => _presentable ? famous : examples;
+
   File _json(String id) => File('${_dir.path}/memes/$id.json');
   File thumbnail(Meme meme) => File('${_dir.path}/memes/${meme.id}.jpg');
   File get _library => File('${_dir.path}/library.json');
 
-  /// Favorites first, then the user's own, then the paintings.
+  /// Favorites first, then the user's own, the popular memes, and the paintings.
   List<Template> get templates {
-    final all = [...own.reversed, ...paintings];
+    final all = [...own.reversed, ...popular, ...paintings];
     return [...all.where((t) => favorites.contains(t.path)), ...all.where((t) => !favorites.contains(t.path))];
   }
 
@@ -115,8 +168,32 @@ class Store extends ChangeNotifier {
     }
     found.sort((a, b) => b.$1.compareTo(a.$1));
     memes = [for (final (_, meme) in found) meme];
+    await Online.open(path);
+    try {
+      popular = _named(await Online.memes());
+      _presentable = _pictures.every((url) => Online.file(url).existsSync());
+    } catch (_) {
+      // Downloaded again by [refresh].
+    }
     // An unreadable file may still need its pictures: only clean up when everything was understood.
     if (intact) await _sweep();
+    notifyListeners();
+  }
+
+  static Set<String> get _pictures => {for (final meme in famous) ...meme.paths};
+  static List<Template> _named(List<(String, String)> memes) => [for (final (url, name) in memes) Template(url, name)];
+
+  /// Looks online for today's popular memes. Without a connection, everything else keeps working.
+  Future<void> refresh() async {
+    try {
+      popular = _named(await Online.memes(fresh: true));
+      offline = false;
+      notifyListeners();
+      await Future.wait(_pictures.map(Online.fetch));
+      _presentable = true;
+    } catch (_) {
+      offline = true;
+    }
     notifyListeners();
   }
 
@@ -124,7 +201,9 @@ class Store extends ChangeNotifier {
   Future<void> _sweep() async {
     final photos = Directory('${_dir.path}/photos');
     if (!await photos.exists()) return;
-    final used = {...memes.expand((m) => m.paths), ...own.map((t) => t.path)};
+    final used = {
+      for (final path in [...memes.expand((m) => m.paths), ...own.map((t) => t.path)]) ...[path, still(path)],
+    };
     await for (final file in photos.list()) {
       if (!used.contains(file.path)) await file.delete();
     }

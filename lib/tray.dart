@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'editor.dart';
@@ -5,7 +7,7 @@ import 'meme.dart';
 import 'render.dart';
 import 'ui.dart';
 
-enum Panel { style, format, frame, background, font, color, outline, label, size, filter, look }
+enum Panel { style, format, frame, background, font, color, outline, label, size, filter, look, trim }
 
 /// Fonts by family, with the name shown. All free (assets/fonts).
 const _fonts = {
@@ -134,6 +136,8 @@ class Tray extends StatelessWidget {
 
   List<Widget> _shotTools(BuildContext context, Shot s) => [
     _tool(Icons.image_rounded, tr('Replace', 'Remplacer'), onTap: () => editor.fill(editor.cell!)),
+    if (s.moving) _tool(Icons.content_cut_rounded, tr('Trim', 'Couper'), panel: Panel.trim),
+    if (s.sound != null) _soundTool(on: meme.heard == editor.cell),
     _tool(Icons.auto_fix_high_rounded, tr('Filter', 'Filtre'), panel: Panel.filter),
     _tool(Icons.flip_rounded, tr('Mirror', 'Miroir'), onTap: () => editor.commit(() => s.flip = !s.flip)),
     _tool(
@@ -160,6 +164,53 @@ class Tray extends StatelessWidget {
       },
     ),
   ];
+
+  Widget _soundTool({required bool on}) => _tool(
+    on ? Icons.volume_up_rounded : Icons.volume_off_rounded,
+    on ? tr('Sound on', 'Son : oui') : tr('Sound off', 'Son : non'),
+    onTap: () => editor.commit(() => meme.hear(on ? null : editor.cell)),
+  );
+
+  /// The part of the video to keep. The page shows the picture under the finger.
+  Widget _trim(Shot s) {
+    String time(int ms) => '${ms ~/ 60000}:${(ms % 60000 / 1000).toStringAsFixed(1).padLeft(4, '0')}';
+    final least = math.min(300, s.length);
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(time(s.from)),
+              Text(
+                tr('${time(s.to - s.from)} kept', '${time(s.to - s.from)} gardées'),
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              Text(time(s.to)),
+            ],
+          ),
+        ),
+        RangeSlider(
+          values: RangeValues(s.from.toDouble(), s.to.toDouble()),
+          max: s.length.toDouble(),
+          semanticFormatterCallback: (v) => time(v.round()),
+          onChanged: (v) {
+            final start = v.start.round() != s.from;
+            editor.preview(() {
+              if (start) s.from = v.start.round().clamp(0, s.to - least);
+              if (!start) s.to = v.end.round().clamp(s.from + least, s.length);
+            });
+            editor.scrub(start ? s.from : s.to);
+          },
+          onChangeEnd: (_) {
+            editor.commit();
+            editor.scrub(null);
+          },
+        ),
+      ],
+    );
+  }
 
   Widget _panel(BuildContext context, Panel panel) {
     final layer = editor.layer, shot = editor.shot;
@@ -236,6 +287,7 @@ class Tray extends StatelessWidget {
           _slider(tr('Opacity', 'Opacité'), layer.opacity, .1, 1, (v) => layer.opacity = v),
         ],
       ),
+      Panel.trim => _trim(shot!),
       Panel.filter => _strip(100, [
         for (final MapEntry(key: id, value: (en, fr, _)) in filters.entries)
           _Choice(

@@ -1,8 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'editor.dart';
-import 'examples.dart';
 import 'meme.dart';
+import 'online.dart';
 import 'store.dart';
 import 'ui.dart';
 
@@ -11,6 +13,7 @@ Future<void> main() async {
   registerLicenses();
   await store.load((await Phone.channel.invokeMethod<String>('dir'))!);
   runApp(const MemerApp());
+  unawaited(store.refresh());
 }
 
 class MemerApp extends StatelessWidget {
@@ -41,6 +44,9 @@ class _HomeState extends State<Home> {
     super.initState();
     Phone.channel.setMethodCallHandler((call) async {
       if (call.method == 'shared') await _receive();
+      if (call.method == 'opening' && mounted) say(context, tr('Opening…', 'Ouverture…'));
+      if (call.method == 'opened' && mounted) ScaffoldMessenger.of(context).clearSnackBars();
+      if (call.method == 'progress') Phone.progress.value = call.arguments as double;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
   }
@@ -56,7 +62,8 @@ class _HomeState extends State<Home> {
   /// One picture starts a classic meme, several a collage with as many cells.
   Future<void> _start(List<String> paths) async {
     if (paths.isEmpty) return;
-    final shots = await attempt(context, () => Future.wait(paths.map(shotFor)), unreadable);
+    final failure = Online.has(paths.first) ? unreachable : unreadable;
+    final shots = await attempt(context, () => Future.wait(paths.map(shotFor)), failure);
     if (shots == null || !mounted) return;
     final style = shots.length == 1
         ? styles.first
@@ -119,13 +126,24 @@ class _HomeState extends State<Home> {
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 24, 16, 0),
-        child: Masonry(
-          columns: MediaQuery.sizeOf(context).width > 640 ? 4 : 2,
-          weights: [for (final meme in examples) 1 / aspectOf(meme) + .16],
-          children: [
-            for (final meme in examples)
-              _Framed(label: meme.style.name, onTap: () => _open(Meme.of(meme.style)), child: MemePreview(meme)),
-          ],
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final memes = store.presented;
+            return Masonry(
+              columns: MediaQuery.sizeOf(context).width > 640 ? 4 : 2,
+              weights: [for (final meme in memes) 1 / aspectOf(meme) + .16],
+              children: [
+                for (final meme in memes)
+                  _Framed(
+                    key: ValueKey(meme.id),
+                    label: meme.style.name,
+                    onTap: () => _open(Meme.of(meme.style)),
+                    child: MemePreview(meme),
+                  ),
+              ],
+            );
+          },
         ),
       ),
       Padding(
@@ -239,6 +257,18 @@ class _HomeState extends State<Home> {
             label: text,
             child: InkWell(onTap: () => _open(Meme.fromJson(meme.toJson()))),
           ),
+          if (meme.moving.isNotEmpty)
+            const Align(
+              alignment: Alignment.bottomLeft,
+              child: Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(
+                  Icons.play_circle_rounded,
+                  color: Colors.white,
+                  shadows: [Shadow(blurRadius: 6, color: Colors.black)],
+                ),
+              ),
+            ),
           Align(
             alignment: Alignment.topRight,
             child: PopupMenuButton<VoidCallback>(
@@ -282,10 +312,12 @@ class _HomeState extends State<Home> {
       children: [
         Text(
           tr(
-            'Free, offline, no watermark. Your pictures never leave this phone unless you share them.\n\n'
-                'The paintings are in the public domain (files from Wikimedia Commons).',
-            'Gratuit, hors ligne, sans filigrane. Tes images ne quittent ce téléphone que si tu les partages.\n\n'
-                'Les tableaux sont dans le domaine public (fichiers de Wikimedia Commons).',
+            'Free, no watermark. Your pictures and videos never leave this phone unless you share them.\n\n'
+                'The popular memes are downloaded from imgflip.com and belong to their authors. The paintings are in '
+                'the public domain (files from Wikimedia Commons).',
+            'Gratuit, sans filigrane. Tes images et tes vidéos ne quittent ce téléphone que si tu les partages.\n\n'
+                'Les mèmes populaires sont téléchargés depuis imgflip.com et appartiennent à leurs auteurs. Les '
+                'tableaux sont dans le domaine public (fichiers de Wikimedia Commons).',
           ),
         ),
       ],
@@ -295,7 +327,7 @@ class _HomeState extends State<Home> {
 
 /// A picture hung on the wall, with its title below.
 class _Framed extends StatelessWidget {
-  const _Framed({required this.label, required this.onTap, required this.child});
+  const _Framed({super.key, required this.label, required this.onTap, required this.child});
   final String label;
   final VoidCallback onTap;
   final Widget child;

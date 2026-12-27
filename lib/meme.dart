@@ -102,11 +102,31 @@ class Layer {
 
 /// A picture in one of the style's cells. It always covers the cell; [dx] and [dy] (-1 to 1) choose the visible part.
 class Shot {
-  Shot(this.path, this.aspect, {this.zoom = 1, this.dx = 0, this.dy = 0, this.flip = false, this.filter = 'none'});
+  Shot(
+    this.path,
+    this.aspect, {
+    this.zoom = 1,
+    this.dx = 0,
+    this.dy = 0,
+    this.flip = false,
+    this.filter = 'none',
+    this.length = 0,
+    this.from = 0,
+    int? to,
+    this.sound,
+  }) : to = to ?? length;
 
   String path, filter;
   double aspect, zoom, dx, dy;
   bool flip;
+
+  /// In ms. 0 for a still picture. A video plays between [from] and [to], again and again.
+  int length, from, to;
+
+  /// Whether the video is heard, or null when it has no sound.
+  bool? sound;
+
+  bool get moving => length > 0;
 
   /// The whole picture's rectangle once it covers [cell].
   Rect cover(Rect cell) {
@@ -122,6 +142,7 @@ class Shot {
 
   Map<String, Object?> toJson() => {
     'path': path, 'aspect': aspect, 'zoom': zoom, 'dx': dx, 'dy': dy, 'flip': flip, 'filter': filter, //
+    if (moving) ...{'length': length, 'from': from, 'to': to, 'sound': sound},
   };
 
   factory Shot.fromJson(Map<String, dynamic> j) {
@@ -134,6 +155,10 @@ class Shot {
       dy: d('dy'),
       flip: j['flip'],
       filter: j['filter'],
+      length: j['length'] ?? 0,
+      from: j['from'] ?? 0,
+      to: j['to'],
+      sound: j['sound'],
     );
   }
 }
@@ -330,6 +355,25 @@ class Meme {
 
   Style get style => Style.byId(styleId);
   Shot? shot(int cell) => cell < shots.length ? shots[cell] : null;
+
+  /// The cells where a video or a GIF plays.
+  List<int> get moving => [
+    for (var i = 0; i < style.cells.length; i++)
+      if (shot(i)?.moving ?? false) i,
+  ];
+
+  /// The longest video decides, in ms.
+  int get length => moving.map((i) => shot(i)!.to - shot(i)!.from).fold(0, math.max);
+
+  /// The cell that is heard: one at most, several would be a din.
+  int? get heard => moving.where((i) => shot(i)!.sound ?? false).firstOrNull;
+
+  /// Turns on the sound of [cell], or none, and the others' off.
+  void hear(int? cell) {
+    for (final (i, shot) in shots.indexed) {
+      if (shot?.sound != null) shot!.sound = i == cell;
+    }
+  }
 
   void put(int cell, Shot? shot) {
     while (shots.length <= cell) {

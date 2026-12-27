@@ -1,7 +1,7 @@
 # CLAUDE.md
 
-Memer: a meme maker for Android (Flutter, plus one Kotlin file), the user's own take on **Mematic** without its
-subscription: every font, color and collage free, no watermark. Offline, no network permission. French on a French
+Memer: a meme maker for Android (Flutter, plus a little Kotlin), the user's own take on **Mematic** without its
+subscription: every font, color and collage free, no watermark, GIFs and videos too. Online only for templates. French on a French
 phone, English otherwise (`tr()` in `lib/meme.dart`).
 
 ## Toolchain
@@ -38,6 +38,8 @@ removed from it.
 | --- | --- |
 | `meme.dart` | The document: `Meme` (style, `Shot` per cell, `Layer`s: texts and stickers), JSON, `Style` and the `styles` list, `Plan` (all the layout) |
 | `render.dart` | `paintMeme` (the only drawing code), filters, picture decoding, `renderMeme` (export) |
+| `online.dart` | The popular memes (Imgflip's list), downloaded once and kept in `files/online` |
+| `players.dart` | The videos playing in the editor |
 | `store.dart` | `Phone` (the Kotlin channel), `Template` and the paintings, `Store` (memes, templates, favorites on disk) |
 | `editor.dart` | The editor: undo, gestures, handles, color picking, typing, export |
 | `tray.dart` | The editor's tools and their panels, depending on the selection |
@@ -45,6 +47,19 @@ removed from it.
 | `examples.dart` | The finished memes that present the styles on the home screen |
 | `main.dart` | Home: Create, Templates, My memes; pictures received from other apps |
 
+Kotlin: `MainActivity` (pick, import, save, share), `Player` (editor playback), `Video.kt` (export), `Gif.kt` (GIF writer).
+
+- **Everything that moves is an MP4**: a GIF becomes one on import (`gifToVideo`). Next to `x.mp4` is `x.mp4.jpg`, its
+  still picture, which `decode` and `thumb` use everywhere it doesn't play. Without `video` (stickers), a GIF stays a
+  picture and keeps its transparency.
+- **Videos show through holes**: `paintMeme(holes:)` leaves their cells transparent. The editor puts Flutter textures
+  behind the page, the export draws the same page over the decoded pictures with OpenGL (`renderMoving` →
+  `exportVideo`). Both use `shownAt` and the same color matrices, keep them so.
+- One video is heard at most (`Meme.heard`). The longest gives the length, the others loop. No media library: the
+  platform's MediaCodec does everything.
+- Never flush a `MediaCodec` before its first output (it forgets its setup data and hangs), and a method channel can't
+  answer `Unit`.
+- An online template's path is its `https://` address, in memes too: `Online.fetch` gives the kept file.
 - **One page, one painter**: a page is 1000 units wide, `Plan` computes every rectangle in these units, and
   `paintMeme` draws it for the editor, the previews, the thumbnails and the exported file. Never lay a meme out with
   widgets, the export would drift from the screen.
@@ -65,8 +80,9 @@ removed from it.
 
 ## Design
 
-- The home screen presents each style as a finished meme made of an old painting. Built-in pictures must be free:
-  public domain paintings only, no film stills or photos of the usual memes.
+- The home screen presents each style as a finished meme: a famous one (`famous`) once downloaded, one made of an old
+  painting (`examples`) before that. Pictures in the repo must be free: public domain paintings only. The usual memes are
+  film stills and photos under copyright, so they are downloaded and never shipped.
 - Colors: ultramarine `#2A3FBF` and lead yellow `#F2C53D`, the pigments of Vermeer's Girl with a Pearl Earring.
   In sketches (style icons, launcher icon) **blue is a picture, yellow is a text**. Everything around is neutral grey,
   or it would change how the pictures' colors look.
@@ -76,4 +92,4 @@ removed from it.
 
 ## Left out on purpose
 
-GIF and video (needs a media pipeline), online templates, ready-made stickers, brush.
+GIF search (every provider needs an API key), moving stickers, mixing several sounds, ready-made stickers, brush.

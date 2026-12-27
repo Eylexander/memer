@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'meme.dart';
+import 'online.dart';
 import 'render.dart';
 import 'store.dart';
 
@@ -73,6 +74,8 @@ Future<T?> attempt<T>(BuildContext context, Future<T> Function() work, String fa
 }
 
 String get unreadable => tr("This picture can't be opened.", "Impossible d'ouvrir cette image.");
+String get unreachable =>
+    tr('This template needs a connection the first time.', 'Ce modèle a besoin de connexion la première fois.');
 
 /// A meme drawn by the real renderer, once, at [width] pixels.
 class MemePreview extends StatefulWidget {
@@ -124,8 +127,14 @@ double aspectOf(Meme meme) {
   return aspect;
 }
 
-ImageProvider thumb(String path, int width) =>
-    ResizeImage(path.startsWith('assets/') ? AssetImage(path) : FileImage(File(path)) as ImageProvider, width: width);
+ImageProvider thumb(String path, int width) => ResizeImage(
+  path.startsWith('assets/')
+      ? AssetImage(path)
+      : Online.has(path)
+      ? OnlineImage(path)
+      : FileImage(File(still(path))) as ImageProvider,
+  width: width,
+);
 
 /// A style in miniature: blue pictures, yellow texts.
 class StyleSketch extends StatelessWidget {
@@ -249,7 +258,7 @@ class _TemplateGridState extends State<TemplateGrid> {
                 child: TextField(
                   onChanged: (text) => setState(() => _query = text),
                   decoration: InputDecoration(
-                    hintText: tr('Search a title or a painter', 'Chercher un titre ou un peintre'),
+                    hintText: tr('Search a template', 'Chercher un modèle'),
                     prefixIcon: const Icon(Icons.search_rounded),
                     filled: true,
                     fillColor: cs.surfaceContainer,
@@ -258,6 +267,26 @@ class _TemplateGridState extends State<TemplateGrid> {
                 ),
               ),
             ),
+            if (store.popular.isEmpty && store.offline)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                sliver: SliverToBoxAdapter(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          tr(
+                            'Popular memes need a connection the first time.',
+                            'Les mèmes populaires ont besoin de connexion la première fois.',
+                          ),
+                          style: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                      TextButton(onPressed: store.refresh, child: Text(tr('Try again', 'Réessayer'))),
+                    ],
+                  ),
+                ),
+              ),
             if (found.isEmpty)
               SliverPadding(
                 padding: const EdgeInsets.all(32),
@@ -362,7 +391,8 @@ class _TemplateGridState extends State<TemplateGrid> {
 }
 
 /// Asks where pictures come from: gallery, camera or the templates. Returns their paths, or nothing if cancelled.
-Future<List<String>> choosePictures(BuildContext context, {int max = 1}) async {
+/// Without [video], a GIF gives its first picture.
+Future<List<String>> choosePictures(BuildContext context, {int max = 1, bool video = true}) async {
   final picked = await showModalBottomSheet<List<String>>(
     context: context,
     isScrollControlled: true,
@@ -383,7 +413,8 @@ Future<List<String>> choosePictures(BuildContext context, {int max = 1}) async {
           header: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             child: SourceButtons(
-              onGallery: () => from(() => Phone.pick(max: max)),
+              video: video,
+              onGallery: () => from(() => Phone.pick(max: max, video: video)),
               onCamera: () => from(Phone.camera),
             ),
           ),
@@ -395,7 +426,8 @@ Future<List<String>> choosePictures(BuildContext context, {int max = 1}) async {
 }
 
 class SourceButtons extends StatelessWidget {
-  const SourceButtons({super.key, required this.onGallery, required this.onCamera});
+  const SourceButtons({super.key, this.video = true, required this.onGallery, required this.onCamera});
+  final bool video;
   final VoidCallback onGallery, onCamera;
 
   @override
@@ -405,7 +437,7 @@ class SourceButtons extends StatelessWidget {
         child: FilledButton.icon(
           onPressed: onGallery,
           icon: const Icon(Icons.photo_library_rounded),
-          label: Text(tr('Choose a photo', 'Choisir une photo')),
+          label: Text(video ? tr('Photo or video', 'Photo ou vidéo') : tr('Choose a photo', 'Choisir une photo')),
         ),
       ),
       const SizedBox(width: 8),
@@ -418,12 +450,90 @@ class SourceButtons extends StatelessWidget {
   );
 }
 
-/// A picture with its shape, ready to go in a cell.
+/// A picture or a video with its shape, ready to go in a cell.
 Future<Shot> shotFor(String path) async {
+  final (length, sound) = path.endsWith('.mp4') ? await Phone.describe(path) : (0, false);
   final image = await decode(path);
-  final shot = Shot(path, image.width / image.height);
+  final shot = Shot(path, image.width / image.height, length: length, sound: sound ? true : null);
   image.dispose();
   return shot;
+}
+
+/// Writes [meme], after asking how when it moves. Returns where, or null when cancelled.
+Future<String?> exportMeme(BuildContext context, Meme meme, {bool gallery = false}) async {
+  if (meme.moving.isEmpty) {
+    final image = await renderMeme(meme);
+    try {
+      return await Phone.export(image, gallery: gallery);
+    } finally {
+      image.dispose();
+    }
+  }
+  final gif = await _askFormat(context, meme);
+  if (gif == null || !context.mounted) return null;
+  final navigator = Navigator.of(context);
+  final waiting = DialogRoute<void>(context: context, barrierDismissible: false, builder: (_) => const _Writing());
+  navigator.push(waiting).ignore();
+  try {
+    return await Phone.exportVideo(meme, gif: gif, gallery: gallery);
+  } finally {
+    if (waiting.isActive) navigator.removeRoute(waiting);
+  }
+}
+
+/// Whether to write a GIF rather than a video, or null when cancelled.
+Future<bool?> _askFormat(BuildContext context, Meme meme) => showModalBottomSheet<bool>(
+  context: context,
+  builder: (context) => SafeArea(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.movie_rounded),
+          title: Text(tr('Video', 'Vidéo')),
+          subtitle: Text(
+            meme.heard == null
+                ? tr('MP4, best quality', 'MP4, la meilleure qualité')
+                : tr('MP4, best quality, with sound', 'MP4, la meilleure qualité, avec le son'),
+          ),
+          onTap: () => Navigator.pop(context, false),
+        ),
+        ListTile(
+          enabled: meme.length <= longestGif,
+          leading: const Icon(Icons.gif_box_rounded),
+          title: const Text('GIF'),
+          subtitle: Text(
+            meme.length <= longestGif
+                ? tr('Plays by itself everywhere, without sound', 'Se lance tout seul partout, sans le son')
+                : tr(
+                    '${longestGif ~/ 1000} seconds at most: trim the video first',
+                    "${longestGif ~/ 1000} secondes au plus : coupe d'abord la vidéo",
+                  ),
+          ),
+          onTap: () => Navigator.pop(context, true),
+        ),
+        const SizedBox(height: 12),
+      ],
+    ),
+  ),
+);
+
+class _Writing extends StatelessWidget {
+  const _Writing();
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    child: AlertDialog(
+      title: Text(tr('Writing the meme', 'Écriture du mème')),
+      content: ValueListenableBuilder(
+        valueListenable: Phone.progress,
+        builder: (_, value, _) =>
+            LinearProgressIndicator(value: value == 0 ? null : value, semanticsLabel: tr('Progress', 'Progression')),
+      ),
+      actions: [TextButton(onPressed: Phone.cancel, child: Text(tr('Cancel', 'Annuler')))],
+    ),
+  );
 }
 
 void registerLicenses() => LicenseRegistry.addLicense(() async* {
