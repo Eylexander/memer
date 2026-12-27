@@ -18,9 +18,6 @@ flutter build apk --debug --target-platform android-x64      # emulator; package
 flutter build apk --release --target-platform android-arm64
 ```
 
-The AVD `Medium_Phone_API_36.0` has a full data partition (2026-12-27): the debug APK doesn't fit until an app is
-removed from it.
-
 ## Releasing (same scheme as the other apps of `../fdroid`)
 
 - Package `com.eylexander.memer`, listing in `../fdroid/metadata/com.eylexander.memer/{en-US,fr-FR}/`. Push a `v*` tag:
@@ -89,6 +86,8 @@ Kotlin: `MainActivity` (pick, import, save, share), `Player` (editor playback), 
 - Archivo for the UI, Archivo Wide only for page titles. `fontFamily: 'Anton'` stands in for Impact, which isn't free.
 - `defaultFocusHighlightEnabled=false` in `styles.xml`: otherwise Android veils the whole app in grey once a physical
   keyboard is used (Pangea's "Emulator gotcha" is most likely this).
+
+- Screenshots (`docs/screenshots`) follow the same rule: paintings only, so take them offline on a fresh install.
 
 ## Left out on purpose
 
