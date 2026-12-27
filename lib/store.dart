@@ -1,0 +1,204 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
+
+import 'meme.dart';
+import 'render.dart';
+
+/// The Kotlin side (MainActivity.kt).
+class Phone {
+  static const channel = MethodChannel('memer/app');
+
+  static Future<List<String>> pick({int max = 1}) async =>
+      await channel.invokeListMethod<String>('pick', {'max': max}) ?? [];
+  static Future<List<String>> camera() async => await channel.invokeListMethod<String>('camera') ?? [];
+  static Future<List<String>> takeShared() async => await channel.invokeListMethod<String>('takeShared') ?? [];
+  static Future<String> version() async => await channel.invokeMethod<String>('version') ?? '';
+  static Future<void> share(String path) => channel.invokeMethod('share', path);
+
+  /// Writes [image] as a JPEG: in the gallery, at [path], or else in a file made to be shared. Returns where.
+  static Future<String> export(ui.Image image, {bool gallery = false, String? path}) async {
+    final pixels = (await image.toByteData())!.buffer.asUint8List();
+    final written = await channel.invokeMethod<String>('export', {
+      'pixels': pixels, 'width': image.width, 'height': image.height, 'gallery': gallery, 'path': path, //
+    });
+    return written!;
+  }
+}
+
+/// A picture to start from: a painting that comes with the app, or one the user kept.
+class Template {
+  const Template(this.path, this.name, {this.by = ''});
+  final String path, name, by;
+  bool get own => !path.startsWith('assets/');
+  bool matches(String query) => _plain('$name $by').contains(_plain(query.trim()));
+
+  static String _plain(String s) {
+    const from = 'àâäéèêëîïôöùûüç', to = 'aaaeeeeiioouuuc';
+    return s.toLowerCase().split('').map((c) => from.contains(c) ? to[from.indexOf(c)] : c).join();
+  }
+}
+
+String _art(String id) => 'assets/art/$id.jpg';
+
+/// All in the public domain: their painters died more than 70 years ago (files from Wikimedia Commons).
+final List<Template> paintings = [
+  Template(_art('ducreux'), tr('The mocker', 'Le moqueur'), by: 'Joseph Ducreux'),
+  Template(_art('desperate'), tr('The desperate man', 'Le désespéré'), by: 'Gustave Courbet'),
+  Template(_art('scream'), tr('The scream', 'Le cri'), by: 'Edvard Munch'),
+  Template(_art('yawn'), tr('The yawn', 'Le bâilleur'), by: 'Joseph Ducreux'),
+  Template(_art('pearl'), tr('Girl with a pearl earring', 'La jeune fille à la perle'), by: 'Johannes Vermeer'),
+  Template(_art('duchess'), tr('The ugly duchess', 'La duchesse laide'), by: 'Quentin Matsys'),
+  Template(_art('poker'), tr('Dogs playing poker', 'Les chiens au poker'), by: 'C. M. Coolidge'),
+  Template(_art('mona'), tr('Mona Lisa', 'La Joconde'), by: 'Leonardo da Vinci'),
+  Template(_art('cavalier'), tr('The laughing cavalier', 'Le cavalier riant'), by: 'Frans Hals'),
+  Template(_art('wanderer'), tr('Above the sea of fog', 'Au-dessus de la mer de nuages'), by: 'Caspar David Friedrich'),
+  Template(_art('vertumnus'), tr('The vegetable emperor', "L'empereur en légumes"), by: 'Giuseppe Arcimboldo'),
+  Template(_art('adam'), tr('The creation of Adam', "La création d'Adam"), by: 'Michelangelo'),
+  Template(_art('june'), tr('Flaming June', 'Juin flamboyant'), by: 'Frederic Leighton'),
+  Template(_art('napoleon'), tr('Napoleon crossing the Alps', 'Napoléon dans les Alpes'), by: 'Jacques-Louis David'),
+  Template(_art('dragon'), tr('Saint George and the dragon', 'Saint Georges et le dragon'), by: 'Paolo Uccello'),
+  Template(_art('whistler'), tr("Whistler's mother", 'La mère de Whistler'), by: 'James Whistler'),
+  Template(_art('vangogh'), tr('Van Gogh, self-portrait', 'Van Gogh, autoportrait'), by: 'Vincent van Gogh'),
+  Template(_art('liberty'), tr('Liberty leading the people', 'La liberté guidant le peuple'), by: 'Eugène Delacroix'),
+  Template(_art('wave'), tr('The great wave', 'La grande vague'), by: 'Hokusai'),
+  Template(_art('milkmaid'), tr('The milkmaid', 'La laitière'), by: 'Johannes Vermeer'),
+  Template(_art('arnolfini'), tr('The Arnolfini couple', 'Les époux Arnolfini'), by: 'Jan van Eyck'),
+  Template(_art('venus'), tr('The birth of Venus', 'La naissance de Vénus'), by: 'Sandro Botticelli'),
+];
+
+/// Replaced by each test: a new one for a new clock.
+Store store = Store();
+
+/// Memes (one JSON file each, with a thumbnail), kept templates and favorites, in the app's private files.
+class Store extends ChangeNotifier {
+  late Directory _dir;
+  List<Meme> memes = [];
+  List<Template> own = [];
+  Set<String> favorites = {};
+
+  File _json(String id) => File('${_dir.path}/memes/$id.json');
+  File thumbnail(Meme meme) => File('${_dir.path}/memes/${meme.id}.jpg');
+  File get _library => File('${_dir.path}/library.json');
+
+  /// Favorites first, then the user's own, then the paintings.
+  List<Template> get templates {
+    final all = [...own.reversed, ...paintings];
+    return [...all.where((t) => favorites.contains(t.path)), ...all.where((t) => !favorites.contains(t.path))];
+  }
+
+  Future<void> load(String path) async {
+    _dir = Directory(path);
+    await Directory('$path/memes').create(recursive: true);
+    var intact = true;
+    if (await _library.exists()) {
+      try {
+        final j = jsonDecode(await _library.readAsString());
+        own = [for (final t in j['own'] as List) Template(t['path'], t['name'])];
+        favorites = {...(j['favorites'] as List).cast<String>()};
+      } catch (_) {
+        intact = false;
+      }
+    }
+    final found = <(DateTime, Meme)>[];
+    await for (final file in Directory('$path/memes').list()) {
+      if (file is! File || !file.path.endsWith('.json')) continue;
+      try {
+        found.add((await file.lastModified(), Meme.fromJson(jsonDecode(await file.readAsString()))));
+      } catch (_) {
+        intact = false;
+      }
+    }
+    found.sort((a, b) => b.$1.compareTo(a.$1));
+    memes = [for (final (_, meme) in found) meme];
+    // An unreadable file may still need its pictures: only clean up when everything was understood.
+    if (intact) await _sweep();
+    notifyListeners();
+  }
+
+  /// Deletes the imported pictures nothing uses anymore.
+  Future<void> _sweep() async {
+    final photos = Directory('${_dir.path}/photos');
+    if (!await photos.exists()) return;
+    final used = {...memes.expand((m) => m.paths), ...own.map((t) => t.path)};
+    await for (final file in photos.list()) {
+      if (!used.contains(file.path)) await file.delete();
+    }
+  }
+
+  /// Written aside then renamed, so that a crash never leaves half a file.
+  Future<void> _write(File file, Object json) async {
+    final draft = File('${file.path}.tmp');
+    await draft.writeAsString(jsonEncode(json), flush: true);
+    await draft.rename(file.path);
+  }
+
+  Future<void> _last = Future.value();
+
+  /// One write at a time, in order. A failed one must not block the next.
+  Future<void> _queue(Future<void> Function() work) {
+    final done = _last.then((_) => work());
+    _last = done.catchError((_) {});
+    return done;
+  }
+
+  /// Keeps [meme] at the top of the list. [thumb] also redraws its thumbnail (when leaving the editor).
+  Future<void> save(Meme meme, {bool thumb = false}) async {
+    final json = meme.toJson();
+    final copy = Meme.fromJson(jsonDecode(jsonEncode(json)));
+    memes = [copy, ...memes.where((m) => m.id != meme.id)];
+    await _queue(() => _write(_json(copy.id), json));
+    if (thumb) {
+      final image = await renderMeme(copy, width: 540);
+      final file = thumbnail(copy);
+      await Phone.export(image, path: file.path);
+      image.dispose();
+      await FileImage(file).evict();
+    }
+    notifyListeners();
+  }
+
+  Future<void> duplicate(Meme meme) =>
+      save(Meme.fromJson(meme.toJson(), id: DateTime.now().microsecondsSinceEpoch.toRadixString(36)), thumb: true);
+
+  Future<void> delete(Meme meme) async {
+    memes = [...memes.where((m) => m.id != meme.id)];
+    notifyListeners();
+    await _queue(() async {
+      for (final file in [_json(meme.id), thumbnail(meme)]) {
+        if (await file.exists()) await file.delete();
+      }
+    });
+  }
+
+  Future<void> _saveLibrary() {
+    notifyListeners();
+    final json = {
+      'own': [
+        for (final t in own) {'path': t.path, 'name': t.name},
+      ],
+      'favorites': [...favorites],
+    };
+    return _queue(() => _write(_library, json));
+  }
+
+  Future<void> keep(String path, String name) {
+    own = [...own.where((t) => t.path != path), Template(path, name)];
+    return _saveLibrary();
+  }
+
+  Future<void> forget(Template template) {
+    own = [...own.where((t) => t.path != template.path)];
+    favorites.remove(template.path);
+    return _saveLibrary();
+  }
+
+  Future<void> toggleFavorite(Template template) {
+    if (!favorites.remove(template.path)) favorites.add(template.path);
+    return _saveLibrary();
+  }
+}

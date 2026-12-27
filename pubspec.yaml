@@ -1,0 +1,66 @@
+name: memer
+description: "Free, offline meme maker: every style, font and color, no watermark."
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/art/
+    - assets/fonts/OFL.txt
+    - assets/fonts/APACHE.txt
+  fonts:
+    - family: Archivo
+      fonts:
+        - asset: assets/fonts/Archivo-400.ttf
+          weight: 400
+        - asset: assets/fonts/Archivo-600.ttf
+          weight: 600
+        - asset: assets/fonts/Archivo-800.ttf
+          weight: 800
+    - family: Archivo Wide
+      fonts:
+        - asset: assets/fonts/ArchivoWide-800.ttf
+          weight: 800
+    - family: Anton
+      fonts:
+        - asset: assets/fonts/Anton-Regular.ttf
+    - family: Bangers
+      fonts:
+        - asset: assets/fonts/Bangers-Regular.ttf
+    - family: Comic Neue
+      fonts:
+        - asset: assets/fonts/ComicNeue-Bold.ttf
+    - family: Permanent Marker
+      fonts:
+        - asset: assets/fonts/PermanentMarker-Regular.ttf
+    - family: Old Standard
+      fonts:
+        - asset: assets/fonts/OldStandard-Bold.ttf
+    - family: Special Elite
+      fonts:
+        - asset: assets/fonts/SpecialElite-Regular.ttf
+    - family: Press Start 2P
+      fonts:
+        - asset: assets/fonts/PressStart2P-Regular.ttf
+    - family: Pacifico
+      fonts:
+        - asset: assets/fonts/Pacifico-Regular.ttf
+    - family: Creepster
+      fonts:
+        - asset: assets/fonts/Creepster-Regular.ttf
+    - family: UnifrakturCook
+      fonts:
+        - asset: assets/fonts/UnifrakturCook-Bold.ttf
