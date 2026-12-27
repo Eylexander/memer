@@ -1,7 +1,7 @@
 name: memer
 description: "Free meme maker: pictures, GIFs and videos, every style, font and color, no watermark."
 publish_to: 'none'
-version: 1.1.0+2
+version: 1.2.0+3
 
 environment:
   sdk: ^3.13.5

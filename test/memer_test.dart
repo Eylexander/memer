@@ -9,6 +9,7 @@ import 'package:memer/editor.dart';
 import 'package:memer/examples.dart';
 import 'package:memer/meme.dart';
 import 'package:memer/online.dart';
+import 'package:memer/photos.dart';
 import 'package:memer/render.dart';
 import 'package:memer/store.dart';
 import 'package:memer/ui.dart';
@@ -139,13 +140,83 @@ void main() {
         },
       };
       File('${dir.path}/online/memes.json').writeAsStringSync(jsonEncode(list));
+      final others = [
+        {'blank': 'https://api.memegen.link/images/one.jpg', 'name': 'ONE!', 'keywords': <String>[]},
+        {
+          'blank': 'https://api.memegen.link/images/1bij.jpg',
+          'name': 'Sweet Brown',
+          'keywords': ['No Time'],
+        },
+      ];
+      File('${dir.path}/online/memegen.json').writeAsStringSync(jsonEncode(others));
       await store.load(dir.path);
-      expect(store.popular.map((t) => (t.path, t.name, t.own)), [('https://i.imgflip.com/1bij.jpg', 'One', false)]);
+      expect(store.popular.map((t) => (t.path, t.name, t.own)), [
+        ('https://i.imgflip.com/1bij.jpg', 'One', false),
+        ('https://api.memegen.link/images/1bij.jpg', 'Sweet Brown', false),
+      ]);
+      expect(store.templates.where((t) => t.matches('no time')), hasLength(1));
+      expect(store.popular.map((t) => Online.file(t.path).path).toSet(), hasLength(2));
       for (final url in ['https://x/..', 'https://x/', 'https://x/%2e%2e%2fmemes%2fa.json', 'https://x/a%5cb.jpg']) {
         expect(() => Online.file(url), throwsFormatException, reason: url);
       }
     });
     expect(famous.map((m) => m.styleId), examples.map((m) => m.styleId));
+  });
+
+  test('photos found online come with their credit', () {
+    Map<String, Object?> photo(String url, {String? by, String license = 'by-sa'}) => {
+      'title': null, 'creator': by, 'license': license, 'url': url, 'thumbnail': 'https://x/t/', //
+    };
+    final results = [
+      photo('https://x/1.jpg', by: 'Ana'),
+      photo('https://x/2.jpg', license: 'cc0'),
+      photo('http://x/3.jpg'),
+      {'title': 'no address'},
+    ];
+    final found = Online.readPhotos(jsonEncode({'results': results}));
+    expect(found.map((p) => p.credit), ['CC BY-SA, Ana', tr('free of rights', 'libre de droits')]);
+  });
+
+  testWidgets('pages of photos follow each other', (tester) async {
+    Photo photo(int i) => (title: 'Photo $i', credit: 'CC BY', url: 'https://x/$i.jpg', thumb: 'https://x/$i');
+    Online.found[('dog', 1)] = [photo(1), photo(2)];
+    Online.found[('dog', 2)] = [photo(3)];
+    Online.found[('dog', 3)] = [];
+    addTearDown(Online.found.clear);
+    final results = PhotoResults('dog', key: const ValueKey('dog'), onPick: (_) {});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: CustomScrollView(slivers: [results])),
+      ),
+    );
+    await tester.pump();
+    final more = find.text(tr('More photos', 'Plus de photos'));
+    expect(find.textContaining('Photo '), findsNWidgets(2));
+    await tester.tap(more);
+    await tester.pump();
+    expect(find.textContaining('Photo '), findsNWidgets(3));
+    await tester.ensureVisible(more);
+    await tester.tap(more);
+    await tester.pump();
+    expect(more, findsNothing);
+  });
+
+  testWidgets('photos are only searched online when asked', (tester) async {
+    await tester.runAsync(() => store.load(dir.path));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: TemplateGrid(onPick: (_) {})),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'zzz ');
+    await tester.pump();
+    expect(find.byType(PhotoResults), findsNothing);
+    await tester.tap(find.text(tr('Search photos online', 'Chercher des photos en ligne')));
+    // Every request fails in tests: the search says so and can be tried again.
+    await settle(tester, () => find.text(tr('Try again', 'Réessayer')).evaluate().isNotEmpty);
+    await tester.enterText(find.byType(TextField), 'zz');
+    await tester.pump();
+    expect(find.byType(PhotoResults), findsNothing);
   });
 
   test('the page follows its picture, or the chosen format', () {

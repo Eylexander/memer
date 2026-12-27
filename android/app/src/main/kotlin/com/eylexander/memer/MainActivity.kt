@@ -50,6 +50,10 @@ class MainActivity : FlutterActivity() {
                 "version" -> result.success(packageManager.getPackageInfo(packageName, 0).versionName)
                 "pick" -> pick(call.argument<Int>("max")!!, call.argument<Boolean>("video")!!, result)
                 "camera" -> camera(result)
+                "import" -> background(result) {
+                    val file = File(call.arguments as String)
+                    import(Uri.fromFile(file), false).also { file.delete() }
+                }
                 "takeShared" -> takeShared(result)
                 "export" -> background(result) { export(call) }
                 "exportVideo" -> exportVideo(call, result)

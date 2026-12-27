@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The popular memes offered as templates. Nothing is ever sent. -->
+    <!-- The memes offered as templates, and the search for free photos. Only the words searched are sent. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="${appName}"

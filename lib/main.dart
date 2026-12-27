@@ -313,10 +313,12 @@ class _HomeState extends State<Home> {
         Text(
           tr(
             'Free, no watermark. Your pictures and videos never leave this phone unless you share them.\n\n'
-                'The popular memes are downloaded from imgflip.com and belong to their authors. The paintings are in '
+                'The memes are downloaded from imgflip.com and memegen.link and belong to their authors. The photo search '
+                'sends your words to openverse.org; the license is under each photo. The paintings are in '
                 'the public domain (files from Wikimedia Commons).',
             'Gratuit, sans filigrane. Tes images et tes vidéos ne quittent ce téléphone que si tu les partages.\n\n'
-                'Les mèmes populaires sont téléchargés depuis imgflip.com et appartiennent à leurs auteurs. Les '
+                'Les mèmes sont téléchargés depuis imgflip.com et memegen.link et appartiennent à leurs auteurs. La '
+                'recherche de photos envoie tes mots à openverse.org ; la licence est sous chaque photo. Les '
                 'tableaux sont dans le domaine public (fichiers de Wikimedia Commons).',
           ),
         ),

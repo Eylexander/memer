@@ -19,8 +19,11 @@ style, font and color, no watermark, no ads, no account.
   your own photos.
 - **GIFs and videos**: in any style or collage, with several playing at once. Trim them, choose which one is heard, then
   save an MP4 or a GIF.
-- **Templates**: the 100 most popular memes, downloaded from [Imgflip](https://imgflip.com), and 22 famous paintings.
-  Add your own pictures and mark favorites.
+- **Templates**: about 280 memes, downloaded from [Imgflip](https://imgflip.com) and
+  [Memegen](https://memegen.link), and 22 famous paintings. Add your own pictures and mark favorites.
+- **Search**: by name or keyword among the memes, then among free photos online with
+  [Openverse](https://openverse.org) (10 searches a day, in English for best results). The author and license are under
+  each photo.
 - **My memes**: everything you make is kept and stays editable. Memes are saved in Pictures/Memer.
 
 In French on a French phone, in English otherwise.
@@ -32,8 +35,8 @@ Droid-ify or Neo Store to get updates), or the APK from the [releases](https://g
 
 ## Privacy
 
-The internet is only used to download the popular memes from Imgflip, which sees these downloads like any website would.
-Everything else works offline. Your pictures and videos never leave the phone unless you share them.
+The internet is only used to download the memes and to search for photos, when you ask for it. The sites above see these
+requests, and the words you search, like any website would. Everything else works offline. Your pictures and videos never leave the phone unless you share them.
 
 ## Build
 
@@ -53,6 +56,6 @@ The code is under the [MIT license](LICENSE). The rest isn't mine:
 
 - Fonts: SIL Open Font License or Apache 2.0, see `assets/fonts`.
 - Paintings: public domain, files from [Wikimedia Commons](https://commons.wikimedia.org).
-- Popular memes: they belong to their authors, and are neither in this repo nor in the APK.
+- Memes: they belong to their authors, and are neither in this repo nor in the APK.
 
-Memer has no link with Mematic or Imgflip.
+Memer has no link with Mematic, Imgflip, Memegen or Openverse.

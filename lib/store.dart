@@ -21,6 +21,9 @@ class Phone {
   /// With [video], also offers videos and keeps GIFs moving.
   static Future<List<String>> pick({int max = 1, bool video = true}) async =>
       await channel.invokeListMethod<String>('pick', {'max': max, 'video': video}) ?? [];
+
+  /// Moves a downloaded picture among the app's, made upright and not too big. Returns where.
+  static Future<String> import(String path) async => (await channel.invokeMethod<String>('import', path))!;
   static Future<List<String>> camera() async => await channel.invokeListMethod<String>('camera') ?? [];
   static Future<List<String>> takeShared() async => await channel.invokeListMethod<String>('takeShared') ?? [];
   static Future<String> version() async => await channel.invokeMethod<String>('version') ?? '';
@@ -73,7 +76,7 @@ class Phone {
   }
 }
 
-/// A picture to start from: a popular meme found online, a painting that comes with the app, or one the user kept.
+/// A picture to start from ([by] is only used to find it): a popular meme found online, a painting that comes with the app, or one the user kept.
 class Template {
   const Template(this.path, this.name, {this.by = ''});
   final String path, name, by;
@@ -181,7 +184,7 @@ class Store extends ChangeNotifier {
   }
 
   static Set<String> get _pictures => {for (final meme in famous) ...meme.paths};
-  static List<Template> _named(List<(String, String)> memes) => [for (final (url, name) in memes) Template(url, name)];
+  static List<Template> _named(List<OnlineMeme> memes) => [for (final m in memes) Template(m.url, m.name, by: m.also)];
 
   /// Looks online for today's popular memes. Without a connection, everything else keeps working.
   Future<void> refresh() async {

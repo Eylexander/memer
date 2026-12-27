@@ -35,7 +35,8 @@ flutter build apk --release --target-platform android-arm64
 | --- | --- |
 | `meme.dart` | The document: `Meme` (style, `Shot` per cell, `Layer`s: texts and stickers), JSON, `Style` and the `styles` list, `Plan` (all the layout) |
 | `render.dart` | `paintMeme` (the only drawing code), filters, picture decoding, `renderMeme` (export) |
-| `online.dart` | The popular memes (Imgflip's list), downloaded once and kept in `files/online` |
+| `online.dart` | The memes (Imgflip's and Memegen's lists), downloaded once and kept in `files/online`; the photo search (Openverse) |
+| `photos.dart` | The photos found online, below the templates found |
 | `players.dart` | The videos playing in the editor |
 | `store.dart` | `Phone` (the Kotlin channel), `Template` and the paintings, `Store` (memes, templates, favorites on disk) |
 | `editor.dart` | The editor: undo, gestures, handles, color picking, typing, export |
@@ -57,6 +58,9 @@ Kotlin: `MainActivity` (pick, import, save, share), `Player` (editor playback), 
 - Never flush a `MediaCodec` before its first output (it forgets its setup data and hangs), and a method channel can't
   answer `Unit`.
 - An online template's path is its `https://` address, in memes too: `Online.fetch` gives the kept file.
+- A photo found online is imported like one from the gallery: its path is a file. Tried and dropped (2026-12-27):
+  Commons search (too busy most of the time), the Art Institute of Chicago (403 to apps), Imgflip's search (paid, don't
+  scrape it). Openverse allows 10 searches a day per IP without a key: test with few of them.
 - **One page, one painter**: a page is 1000 units wide, `Plan` computes every rectangle in these units, and
   `paintMeme` draws it for the editor, the previews, the thumbnails and the exported file. Never lay a meme out with
   widgets, the export would drift from the screen.
@@ -91,4 +95,4 @@ Kotlin: `MainActivity` (pick, import, save, share), `Player` (editor playback), 
 
 ## Left out on purpose
 
-GIF search (every provider needs an API key), moving stickers, mixing several sounds, ready-made stickers, brush.
+GIF and meme search on KLIPY or Giphy (they need an API key), moving stickers, mixing several sounds, ready-made stickers, brush.

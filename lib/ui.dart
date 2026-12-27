@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'meme.dart';
 import 'online.dart';
+import 'photos.dart';
 import 'render.dart';
 import 'store.dart';
 
@@ -226,6 +227,13 @@ class Masonry extends StatelessWidget {
   }
 }
 
+const templateTiles = SliverGridDelegateWithMaxCrossAxisExtent(
+  maxCrossAxisExtent: 200,
+  mainAxisSpacing: 14,
+  crossAxisSpacing: 12,
+  childAspectRatio: .86,
+);
+
 /// Templates to choose from, with search. [onLong] opens a template's own options.
 class TemplateGrid extends StatefulWidget {
   const TemplateGrid({super.key, required this.onPick, this.header, this.controller});
@@ -239,6 +247,9 @@ class TemplateGrid extends StatefulWidget {
 
 class _TemplateGridState extends State<TemplateGrid> {
   String _query = '';
+
+  /// The words looked for online: only when asked, not at each letter.
+  String _online = '';
 
   @override
   Widget build(BuildContext context) {
@@ -256,7 +267,9 @@ class _TemplateGridState extends State<TemplateGrid> {
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
               sliver: SliverToBoxAdapter(
                 child: TextField(
-                  onChanged: (text) => setState(() => _query = text),
+                  onChanged: (text) => setState(() => _query = text.trim()),
+                  onSubmitted: (text) => setState(() => _online = text.trim()),
+                  textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: tr('Search a template', 'Chercher un modèle'),
                     prefixIcon: const Icon(Icons.search_rounded),
@@ -301,16 +314,29 @@ class _TemplateGridState extends State<TemplateGrid> {
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
               sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 200,
-                  mainAxisSpacing: 14,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: .86,
-                ),
+                gridDelegate: templateTiles,
                 itemCount: found.length,
                 itemBuilder: (context, i) => _tile(context, found[i]),
               ),
             ),
+            if (_query.isNotEmpty) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                sliver: SliverToBoxAdapter(
+                  child: _online == _query
+                      ? Text(
+                          tr('Free photos online', 'Photos libres en ligne'),
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 20),
+                        )
+                      : FilledButton.tonalIcon(
+                          onPressed: () => setState(() => _online = _query),
+                          icon: const Icon(Icons.travel_explore_rounded),
+                          label: Text(tr('Search photos online', 'Chercher des photos en ligne')),
+                        ),
+                ),
+              ),
+              if (_online == _query) PhotoResults(_query, key: ValueKey(_query), onPick: widget.onPick),
+            ],
           ],
         );
       },
